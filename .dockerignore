@@ -1,0 +1,8 @@
+.git
+.venv
+.ams-deps
+.pytest_cache
+__pycache__
+.env
+archive
+dist

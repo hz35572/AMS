@@ -1,0 +1,66 @@
+name: ams
+x-app: &app
+  build:
+    context: ..
+  image: ams-local
+x-runtime: &runtime
+  AMS_DATABASE_URL: ${AMS_DATABASE_URL:?Set the runtime PostgreSQL DSN}
+  AMS_AUTH_DEV_SECRET: ${AMS_AUTH_DEV_SECRET:-}
+  AMS_AUTH_JWKS_URL: ${AMS_AUTH_JWKS_URL:-}
+  AMS_AUTH_ISSUER: ${AMS_AUTH_ISSUER:-ams-dev}
+  AMS_AUTH_AUDIENCE: ${AMS_AUTH_AUDIENCE:-ams}
+  AMS_DIGEST_KEY: ${AMS_DIGEST_KEY:?Set a separate digest key}
+  AMS_EVENT_RETENTION_DAYS: ${AMS_EVENT_RETENTION_DAYS:-90}
+  AMS_DREAMING_ENABLED: ${AMS_DREAMING_ENABLED:-false}
+  AMS_WIKI_ENABLED: ${AMS_WIKI_ENABLED:-false}
+  AMS_VECTOR_SEARCH_ENABLED: ${AMS_VECTOR_SEARCH_ENABLED:-false}
+  AMS_EMBEDDING_URL: ${AMS_EMBEDDING_URL:-}
+  AMS_EMBEDDING_MODEL: ${AMS_EMBEDDING_MODEL:-}
+  AMS_EMBEDDING_KEY: ${AMS_EMBEDDING_KEY:-}
+  AMS_ARCHIVE_DIR: /archive
+  AMS_OBJECT_STORAGE_BUCKET: ${AMS_OBJECT_STORAGE_BUCKET:-}
+  AMS_OBJECT_STORAGE_ENDPOINT: ${AMS_OBJECT_STORAGE_ENDPOINT:-}
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ams
+      POSTGRES_PASSWORD: ${AMS_DB_ADMIN_PASSWORD:?Set the database admin password}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ams"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  migrate:
+    <<: *app
+    command: ["ams-migrate"]
+    environment:
+      AMS_MIGRATION_DATABASE_URL: ${AMS_MIGRATION_DATABASE_URL:?Set the migration PostgreSQL DSN}
+      AMS_RUNTIME_PASSWORD: ${AMS_RUNTIME_PASSWORD:?Set the runtime PostgreSQL password}
+    depends_on:
+      db:
+        condition: service_healthy
+  api:
+    <<: *app
+    environment: *runtime
+    ports:
+      - "127.0.0.1:8080:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  worker:
+    <<: *app
+    command: ["ams-worker", "--tenant", "${AMS_WORKER_TENANT:-demo}"]
+    environment: *runtime
+    volumes:
+      - transcript-data:/archive
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  postgres-data:
+  transcript-data:
