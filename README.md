@@ -36,6 +36,36 @@ ams-worker --tenant demo
 4. 将 `MemoryTools` 的三个方法注册为工具。Runtime 在构造时提供范围。用户主动保存、纠错和删除走各自的权限接口。
 5. 确认尾部事件提交成功后关闭会话。重试同一修改操作时复用原有幂等键。
 
+## LangGraph ReAct 记忆测试
+
+该示例使用 LangGraph 调度模型和 AMS 检索工具。每轮先召回与用户输入相关的历史记忆，模型也可以调用 `memory_search` 和 `memory_get`；`--trace` 显示召回结果和工具调用。模型需要支持标准 OpenAI Chat Completions 工具调用接口。
+
+先按“本地启动”启动服务并执行 `demo-seed.sql`，在设置了同一个 `AMS_AUTH_DEV_SECRET` 的 PowerShell 中运行：
+
+```powershell
+python -m pip install -e ".[test,react]"
+$env:OPENAI_MODEL = "你的模型名称"
+$env:OPENAI_API_KEY = "你的模型 API Key"
+# 使用 OpenAI 兼容服务时设置；使用默认 OpenAI 接口时无需设置。
+$env:OPENAI_BASE_URL = "https://你的模型服务地址/v1"
+python -m ams.react_agent --trace
+```
+
+AMS 地址默认为 `http://127.0.0.1:8080/v1`，可通过 `AMS_DEMO_API_URL` 修改。本地 demo 令牌仅供测试，有效期为一小时；过期后重新启动程序。也可以设置 `AMS_AGENT_TOKEN` 和与令牌 `sub` 一致的 `AMS_AGENT_USER_ID` 使用已有身份；该令牌需要 `session:create`、`session:close`、`event:write`、`context:read`、`memory:read`、`memory:write` 和 `memory:explicit` 权限，服务身份还需具备认证用户确认事件的权限。
+
+启动后可以输入：
+
+```text
+/remember 解释集成测试时请使用中文并给出命令和预期结果
+/new
+我的集成测试偏好是什么？
+/quit
+```
+
+`/remember` 只保存明确提供的用户偏好，并显示 AMS 返回的记忆 ID 和状态；只有 `active` 记忆可自动召回，`candidate` 需要经过服务端校验。`/new` 开始新会话并清空进程中的短期对话；保存的长期记忆由 AMS 管理。检索使用现有关键词匹配，因此测试问题应包含相关关键词。如果事件提交未得到确认，程序会报告错误并保留会话，不会将其关闭。
+
+示例用 UTF-8 字节数限制记忆上下文，适合测试，但不能保证不同模型的准确 token 预算。生产接入应使用目标模型的 tokenizer 并计入实际消息包装。
+
 ## 功能开关
 
 | 开关 | 启用效果 |
@@ -48,6 +78,6 @@ ams-worker --tenant demo
 
 ## 验证
 
-在可丢弃的 PostgreSQL 16 数据库中先运行迁移并配置运行角色。然后设置 `AMS_TEST_MIGRATION_URL` 和 `AMS_TEST_DATABASE_URL`，运行 `python -m pytest -q`。集成测试按用例创建独立租户。未设置两个测试 DSN 时只运行 SDK 单元测试。
+运行 `python -m pytest -q`；安装 `react` 可选依赖后，LangGraph 测试使用模拟模型和 HTTP 服务，不需要模型凭据。在可丢弃的 PostgreSQL 16 数据库中先运行迁移并配置运行角色，然后设置 `AMS_TEST_MIGRATION_URL` 和 `AMS_TEST_DATABASE_URL` 运行完整集成测试。集成测试按用例创建独立租户；未设置两个测试 DSN 时跳过数据库测试。
 
 部署、认证、归档和清理说明见 [运行手册](docs/runbook.md)。原始接口与分阶段验收条件见 [技术设计](docs/technical_design.md)。

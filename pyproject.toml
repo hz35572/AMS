@@ -15,6 +15,7 @@ dependencies = [
 [project.optional-dependencies]
 test = ["pytest>=8,<10"]
 s3 = ["boto3>=1.35,<2"]
+react = ["langgraph>=1.2,<2", "langchain-openai>=1.8,<2"]
 
 [project.scripts]
 ams-api = "ams.api:main"

@@ -131,6 +131,81 @@ def test_cross_session_context_budget_isolation_and_rls(service):
         assert db.execute("SELECT * FROM memory_items").fetchall() == []
 
 
+def test_react_agent_with_real_ams_service(service):
+    pytest.importorskip("langgraph")
+    pytest.importorskip("langchain_openai")
+    import asyncio
+
+    import httpx
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    from ams.react_agent import ReactAgent
+    from ams.sdk import MemoryClient
+
+    class Model:
+        def __init__(self):
+            self.calls = []
+
+        def bind_tools(self, tools):
+            return self
+
+        async def ainvoke(self, messages):
+            self.calls.append(messages)
+            if isinstance(messages[-1], HumanMessage):
+                return AIMessage(content="", tool_calls=[{
+                    "name": "memory_search", "args": {"query": messages[-1].content},
+                    "id": "call_test", "type": "tool_call",
+                }])
+            assert isinstance(messages[-1], ToolMessage)
+            return AIMessage(content=messages[-1].content)
+
+    def token(permissions):
+        now = datetime.now(UTC)
+        return jwt.encode({
+            "sub": "alice", "tenant_id": service.tenant, "azp": "runtime", "agent_id": "agent",
+            "aud": service.config.audience, "iss": service.config.issuer, "scope": permissions,
+            "iat": now, "exp": now + timedelta(minutes=30),
+        }, service.config.signing_key, algorithm="HS256")
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=service.client.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://ams.test") as http:
+            sdk = MemoryClient("http://ams.test/v1", token(PERMISSIONS), http, timeout=10)
+            model, trace = Model(), []
+            agent = ReactAgent(sdk, "alice", model, trace=True, emit=trace.append)
+            first = await agent.start()
+            text = "解释集成测试时请使用中文并给出命令和预期结果"
+            saved = await agent.remember(text)
+            assert saved["status"] == "active"
+            await agent.new()
+            answer = await agent.chat("我的集成测试偏好是什么")
+            assert saved["memory_id"] in answer
+            assert any(saved["memory_id"] in line for line in trace if line.startswith("[AMS 自动召回]"))
+            assert any(saved["memory_id"] in message.content for message in model.calls[0]
+                       if isinstance(message, HumanMessage))
+            assert data(service.call("GET", f"/sessions/{first}/events"))["items"][0]["kind"] == "confirmation"
+
+            candidate = await sdk.propose(scope={"type": "user", "id": "alice"}, type="user_preference",
+                                          content="unverified_unique_preference")
+            assert candidate["status"] == "candidate"
+            before = len(trace)
+            no_match = await agent.chat("xyzzynonmatching20261123")
+            assert candidate["memory_id"] not in no_match
+            assert any("(无可用记忆)" in line for line in trace[before:])
+            await agent.close()
+
+            restricted = MemoryClient("http://ams.test/v1", token(PERMISSIONS.replace("memory:explicit", "")),
+                                      http, timeout=10)
+            denied = ReactAgent(restricted, "alice", Model())
+            await denied.start()
+            with pytest.raises(httpx.HTTPStatusError) as exc:
+                await denied.remember("另一项偏好")
+            assert exc.value.response.status_code == 403
+            await denied.close()
+
+    asyncio.run(scenario())
+
+
 def test_batch_replay_conflict_and_close(service):
     session = service.session()
     one, two = make_event("a", 7), make_event("b", 2, "token password=abc123")
